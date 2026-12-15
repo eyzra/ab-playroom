@@ -87,8 +87,10 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = req.method === 'POST' ? await readBody(req) : {};
       if (url.pathname === '/api/create' && req.method === 'POST') {
+        const duration = Number(body.duration ?? 15);
+        if (!Number.isInteger(duration) || duration < 5 || duration > 180) { json(res, 400, { error: 'Choose a timer between 5 and 180 seconds.' }); return; }
         let room = code(); while (games.has(room)) room = code();
-        const game = { code: room, status: 'lobby', mode: body.mode === 'team' ? 'team' : 'individual', hostName: String(body.hostName || 'AB Consulting host').slice(0, 32), hostToken: id(16), joinUrl: process.env.PUBLIC_URL || requestBaseUrl(req), duration: 15, questionIndex: -1, questions: makeQuestions(), players: new Map(), endsAt: null, timer: null };
+        const game = { code: room, status: 'lobby', mode: body.mode === 'team' ? 'team' : 'individual', hostName: String(body.hostName || 'AB Consulting host').slice(0, 32), hostToken: id(16), joinUrl: process.env.PUBLIC_URL || requestBaseUrl(req), duration, questionIndex: -1, questions: makeQuestions(), players: new Map(), endsAt: null, timer: null };
         games.set(room, game); broadcast(game);
         json(res, 201, { game: cleanGame(game), token: game.hostToken }); return;
       }

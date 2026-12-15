@@ -5,10 +5,14 @@ A live team bonding quiz for AB Consulting. Host a room, share its six digit cod
 ## Game format
 
 - 100 multiple choice trivia questions across five rounds.
-- 15 seconds per question and one point per correct answer.
-- Team mode supports up to 10 custom teams. One team leader creates each team, discusses the question with teammates, and submits the team answer.
+- Hosts choose a timer from 10 to 90 seconds per question (15 seconds by default); each correct answer earns one point.
+- Team mode supports up to 10 custom teams. One captain and one phone represent each team. Teams discuss together; the captain submits one answer per question.
 - Individual mode lets each player submit their own answer.
 - Players can join from any internet connection; they do not need to share the host's Wi-Fi.
+
+## Host controls and rules
+
+Choose individual or team mode and set the timer before creating a room. The host starts the game, reveals each answer, and advances to the next question. Starting the game closes the room to new players.
 
 ## Deploy online
 
