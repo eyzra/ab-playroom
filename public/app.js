@@ -1,0 +1,98 @@
+const app = document.querySelector('#app');
+const toast = document.querySelector('#toast');
+const COLORS = ['a0','a1','a2','a3'];
+let selectedMode = 'individual';
+let state = null;
+let source = null;
+let localRole = null;
+let localCode = '';
+let hostToken = '';
+let playerId = '';
+let tickTimer = null;
+
+function showToast(message) { toast.textContent = message; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 2600); }
+async function api(endpoint, data = null) {
+  const res = await fetch(`/api/${endpoint}`, { method: data ? 'POST' : 'GET', headers: data ? { 'Content-Type': 'application/json' } : {}, body: data ? JSON.stringify(data) : undefined });
+  const result = await res.json();
+  if (!res.ok) throw new Error(result.error || 'Something went wrong.');
+  return result;
+}
+function escapeHtml(value='') { return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function connect(code) {
+  if (source) source.close();
+  source = new EventSource(`/events?code=${encodeURIComponent(code)}`);
+  source.onmessage = event => { state = JSON.parse(event.data); render(); };
+  source.onerror = () => {};
+}
+function frame(html) { app.innerHTML = html; }
+function home() {
+  localRole = null;
+  frame(`<section class="hero"><div class="eyebrow">AB Consulting · Team bonding</div><h1>Good teams make room to play.</h1><p>A live team game for quick thinking, friendly competition, and getting to know the people you work with.</p><div class="hero-actions"><button class="btn btn-primary" id="hostBtn">Host a game <span aria-hidden="true">→</span></button><button class="btn btn-light" id="joinBtn">Join with a code</button></div></section><div class="section-head"><div><h2>Play. Think. Bond.</h2><p>A little friendly competition goes a long way.</p></div></div><div class="feature-grid"><article class="feature"><div class="feature-icon">01</div><div class="feature-copy"><h3>Everyone joins in</h3><p>Use a room code to join from your phone. No account needed for players.</p></div></article><article class="feature"><div class="feature-icon">02</div><div class="feature-copy"><h3>Play your way</h3><p>Compete individually or join a team and add your points together.</p></div></article><article class="feature"><div class="feature-icon">03</div><div class="feature-copy"><h3>Watch the room react</h3><p>Questions, answers, and the live leaderboard show on the shared screen.</p></div></article></div><div class="footer">AB PLAYROOM · Made for the AB Consulting team</div>`);
+  document.querySelector('#hostBtn').onclick = hostSetup;
+  document.querySelector('#joinBtn').onclick = joinForm;
+}
+function hostSetup() {
+  frame(`<section class="card narrow"><div class="eyebrow">Set up your room</div><h1>Host a game</h1><p class="sub">Choose how your team will play. The host screen will show the room code for everyone to join.</p><div class="field"><label for="hostName">Host name</label><input id="hostName" maxlength="32" value="AB Consulting host" /></div><div class="field"><label>Game mode</label><div class="mode-grid"><button class="mode-option selected" data-mode="individual"><span class="mode-icon">🏁</span><strong>Individual</strong><small>Everyone plays for their own score.</small></button><button class="mode-option" data-mode="team"><span class="mode-icon">🤝</span><strong>Team play</strong><small>Choose a team; scores add together.</small></button></div></div><button class="btn btn-primary full" id="createBtn">Create room →</button><button class="btn btn-ghost full" id="backBtn" style="margin-top:9px">Back</button></section>`);
+  document.querySelectorAll('.mode-option').forEach(btn => btn.onclick = () => { selectedMode=btn.dataset.mode; document.querySelectorAll('.mode-option').forEach(b=>b.classList.toggle('selected',b===btn)); });
+  document.querySelector('#backBtn').onclick=home;
+  document.querySelector('#createBtn').onclick=async()=>{try{const result=await api('create',{mode:selectedMode,hostName:document.querySelector('#hostName').value});localRole='host';localCode=result.game.code;hostToken=result.token;sessionStorage.setItem(`ab-host-${localCode}`,hostToken);state=result.game;history.replaceState({},'',`/?host=${localCode}`);connect(localCode);render();}catch(e){showToast(e.message);}};
+}
+function joinForm() {
+  frame(`<section class="card narrow"><div class="eyebrow">Your team is waiting</div><h1>Join the game</h1><p class="sub">Enter the room code shown on the shared screen.</p><div class="field"><label for="roomCode">6-digit room code</label><input id="roomCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="e.g. 482 615" /></div><div class="field"><label for="playerName">Your name</label><input id="playerName" maxlength="24" placeholder="What should we call you?" /></div><div class="field" id="teamField" style="display:none"><label for="teamName">Team</label><select id="teamName"><option value="">Choose a team</option><option>Blue Team</option><option>Green Team</option><option>Orange Team</option><option>Purple Team</option></select></div><button class="btn btn-primary full" id="joinSubmit">Join the game →</button><button class="btn btn-ghost full" id="backBtn" style="margin-top:9px">Back</button></section>`);
+  document.querySelector('#roomCode').oninput=e=>e.target.value=e.target.value.replace(/\D/g,'').slice(0,6);
+  document.querySelector('#backBtn').onclick=home;
+  document.querySelector('#joinSubmit').onclick=async()=>{const code=document.querySelector('#roomCode').value.trim();try{const check=await api(`state?code=${encodeURIComponent(code)}`);document.querySelector('#teamField').style.display=check.game.mode==='team'?'grid':'none';if(check.game.mode==='team'&&!document.querySelector('#teamName').value){showToast('Choose a team to join.');return;}const result=await api('join',{code,name:document.querySelector('#playerName').value,team:document.querySelector('#teamName').value});localRole='player';localCode=code;playerId=result.playerId;localStorage.setItem(`ab-player-${code}`,JSON.stringify({id:playerId}));history.replaceState({},'',`/?join=${code}`);connect(code);}catch(e){showToast(e.message);}};
+}
+function scoreRows() {
+  if(!state) return '';
+  if(state.mode==='team'){
+    const teams={};state.players.forEach(p=>{if(!teams[p.team])teams[p.team]={name:p.team,score:0,count:0};teams[p.team].score+=p.score;teams[p.team].count++});
+    return Object.values(teams).sort((a,b)=>b.score-a.score).map((t,i)=>`<div class="leader-row"><span class="rank">${i+1}</span><div><span class="leader-name">${escapeHtml(t.name)}</span><span class="leader-sub">${t.count} player${t.count===1?'':'s'}</span></div><span class="score">${t.score.toLocaleString()}</span></div>`).join('')||'<div class="empty-state">Teams will appear here.</div>';
+  }
+  return [...state.players].sort((a,b)=>b.score-a.score).map((p,i)=>`<div class="leader-row"><span class="rank">${i+1}</span><div><span class="leader-name">${escapeHtml(p.name)}</span>${p.answered?'<span class="leader-sub">Answer received</span>':''}</div><span class="score">${p.score.toLocaleString()}</span></div>`).join('')||'<div class="empty-state">Players will appear here.</div>';
+}
+function lobby() {
+  frame(`<div class="topline"><span class="pill"><i class="live-dot"></i> ROOM OPEN</span><span class="pill">${state.mode==='team'?'TEAM PLAY':'INDIVIDUAL PLAY'}</span></div><div class="host-layout"><section class="panel"><div class="eyebrow">Join on your phone</div><div class="room-code">${state.code}</div><p class="muted">On the same Wi-Fi, open this address on each phone:</p><div class="join-code" style="font-size:16px;letter-spacing:0;color:var(--blue);word-break:break-all">${escapeHtml(state.joinUrl)}</div><p class="muted" style="margin-top:9px">Then tap “Join with a code” and enter the room code above.</p><div class="qr-note">Keep this screen open. As people join, their names will appear below. When everyone is in, start the game.</div><div class="section-head"><div><h2>Players in the room</h2><p>${state.players.length} joined so far</p></div></div><div class="players">${state.players.map(p=>`<span class="player-chip">${escapeHtml(p.name)}${p.team?`<span class="team-chip">· ${escapeHtml(p.team)}</span>`:''}</span>`).join('')||'<div class="empty-state" style="width:100%">Waiting for your team to join…</div>'}</div></section><aside class="panel"><div class="eyebrow">Ready when you are</div><h2>Let’s play.</h2><p class="muted">${state.questions.length} questions · 20 seconds each · live points</p><div class="dash-stats"><div class="stat"><strong>${state.players.length}</strong><span>Players</span></div><div class="stat"><strong>${state.mode==='team'?'Teams':'Solo'}</strong><span>Mode</span></div><div class="stat"><strong>${state.questions.length}</strong><span>Rounds</span></div></div><button class="btn btn-primary full" id="startBtn" ${state.players.length?'':'disabled'} style="margin-top:22px">Start game →</button><p class="muted" style="font-size:11px;margin-top:10px">Starting closes the room to new players.</p></aside></div>`);
+  document.querySelector('#startBtn').onclick=async()=>{try{await api('start',{code:localCode,token:hostToken});}catch(e){showToast(e.message);}};
+}
+function questionView() {
+  const q=state.questions[state.questionIndex]; if(!q)return;
+  const count=state.players.filter(p=>p.answered).length;
+  const isHost=localRole==='host'; const own=state.players.find(p=>p.id===playerId); const answered=own?.answered;
+  const seconds=isHost?Math.max(0,Math.ceil((state.endsAt-Date.now())/1000)):null;
+  const revealed=state.status==='reveal';
+  const options=q.options.map((option,i)=>`<button class="answer-card ${COLORS[i]} ${revealed?(i===q.correct?'correct':(i===own?.answer?'wrong':'')):''}" data-answer="${i}" ${isHost||answered||revealed?'disabled':''}><span class="letter">${['A','B','C','D'][i]}</span><span>${escapeHtml(option)}</span></button>`).join('');
+  frame(`<div class="topline"><span class="pill"><i class="live-dot"></i>${revealed?'ROUND COMPLETE':'QUESTION '+(state.questionIndex+1)+' OF '+state.questions.length}</span><span class="pill">ROOM ${state.code}</span></div><div class="host-layout"><section class="panel question-panel"><div class="topline"><span class="muted">${isHost?'Show the room and let everyone answer':'Tap one answer on your phone'}</span><span class="timer" id="timer">${isHost?`${seconds}s`:'LIVE'}</span></div><h2>${escapeHtml(q.text)}</h2><div class="question-options">${options}</div><div class="meter"><span id="meterFill" style="width:${Math.max(0,Math.min(100,(seconds||0)/20*100))}%"></span></div><div class="answer-count">${count} of ${state.players.length} answered${revealed?' · correct answer highlighted':''}</div>${!isHost&&answered?'<div class="notice">Answer locked in! Watch the main screen for the results.</div>':''}${!isHost&&revealed?'<div class="notice">Round complete. Nice work!</div>':''}</section><aside class="panel"><div class="eyebrow">${state.mode==='team'?'Team standings':'Current leaderboard'}</div><h2>${revealed?'Round results':'Top of the room'}</h2><div class="leader-list">${scoreRows()}</div>${isHost?`<button class="btn btn-primary full" id="nextBtn" style="margin-top:18px" ${revealed?'':'disabled'}>${state.questionIndex+1>=state.questions.length?'Show final scores':'Next question →'}</button>`:''}</aside></div>`);
+  if(isHost){
+    clearInterval(tickTimer);tickTimer=setInterval(()=>{const t=document.querySelector('#timer'),m=document.querySelector('#meterFill');if(!t||state.status!=='question')return;const left=Math.max(0,Math.ceil((state.endsAt-Date.now())/1000));t.textContent=`${left}s`;if(m)m.style.width=`${left/20*100}%`;},250);
+    document.querySelector('#nextBtn').onclick=async()=>{try{await api('next',{code:localCode,token:hostToken});}catch(e){showToast(e.message);}};
+  } else if(!answered&&!revealed){
+    document.querySelectorAll('.answer-card').forEach(btn=>btn.onclick=async()=>{document.querySelectorAll('.answer-card').forEach(b=>b.disabled=true);try{await api('answer',{code:localCode,playerId,answer:Number(btn.dataset.answer)});}catch(e){showToast(e.message);}});
+  }
+}
+function finished() {
+  const scores=scoreRows();
+  frame(`<div class="card finish"><div class="trophy">🏆</div><div class="eyebrow">AB Consulting · Team bonding</div><h1>That’s a wrap.</h1><p class="sub">Thanks for playing. The best score is one thing; the team that made it fun is another.</p></div><div class="panel" style="margin-top:16px"><div class="eyebrow">${state.mode==='team'?'Final team standings':'Final leaderboard'}</div><div class="leader-list">${scores}</div>${localRole==='host'?'<button class="btn btn-primary" id="newGame" style="margin-top:18px">Host another game</button>':''}</div>`);
+  const btn=document.querySelector('#newGame');if(btn)btn.onclick=()=>{history.replaceState({},'','/');home();};
+}
+function playerLobby() {
+  const me=state.players.find(p=>p.id===playerId);
+  frame(`<section class="card narrow" style="text-align:center"><div class="pill"><i class="live-dot"></i> YOU’RE IN</div><h1 style="margin-top:18px">Nice to have you, ${escapeHtml(me?.name||'player')}!</h1><p class="sub">${me?.team?`You’re playing for <b>${escapeHtml(me.team)}</b>. `:''}Keep this screen open. The host will start the game soon.</p><div class="join-code">ROOM ${state.code}</div><div class="empty-state">Look up at the shared screen when the game begins.</div></section>`);
+}
+function render() {
+  if(!state)return;
+  clearInterval(tickTimer);
+  if(state.status==='lobby'){if(localRole==='host')lobby();else playerLobby();}
+  else if(state.status==='question'||state.status==='reveal')questionView();
+  else if(state.status==='finished')finished();
+}
+async function restore() {
+  const params=new URLSearchParams(location.search);
+  const hostCode=params.get('host'); const joinCode=params.get('join');
+  if(hostCode){try{hostToken=sessionStorage.getItem(`ab-host-${hostCode}`)||'';if(!hostToken){home();return;}const data=await api(`state?code=${hostCode}&token=${encodeURIComponent(hostToken)}`);if(data.host){localRole='host';localCode=hostCode;state=data.game;connect(hostCode);return;}home();}catch{home();}}
+  else if(joinCode){const saved=JSON.parse(localStorage.getItem(`ab-player-${joinCode}`)||'null');if(saved){localRole='player';localCode=joinCode;playerId=saved.id;try{const data=await api(`state?code=${joinCode}`);state=data.game;connect(joinCode);return;}catch{home();}}else home();}
+  else home();
+}
+window.addEventListener('beforeunload',()=>{if(source)source.close();clearInterval(tickTimer);});
+restore();
+
