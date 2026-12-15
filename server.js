@@ -41,6 +41,11 @@ function cleanGame(game, reveal = false, hostView = false) {
     triviaCount: game.triviaCount, pictionaryCount: game.pictionaryCount,
     fastestResponse: reveal ? game.fastestResponse : null,
     correctAnswer: reveal ? game.correctAnswer : null,
+    pictionaryWinner: game.pictionaryWinner ? (() => {
+      const player = game.players.get(game.pictionaryWinner);
+      const response = player?.responses[game.questionIndex];
+      return player && response ? { playerId: player.id, label: game.mode === 'team' ? player.team : player.name, text: response.text, milliseconds: player.responseMs[game.questionIndex] } : null;
+    })() : null,
     questions: game.questions.map((q, i) => ({ type: q.type, number: q.number, category: q.category, text: q.text, image: q.image, options: q.options, ...(reveal && i === game.questionIndex && q.correct !== undefined ? { correct: q.correct } : {}) })),
     players: [...game.players.values()].map(p => ({
       id: p.id, name: p.name, team: p.team, leader: Boolean(p.leader), score: p.score,
@@ -64,6 +69,7 @@ function reveal(game) {
   clearTimeout(game.timer);
   if (game.status !== 'question') return;
   const q = game.questions[game.questionIndex];
+  if (q.type === 'pictionary') return;
   const candidates = [...game.players.values()].filter(p => q.type === 'trivia'
     ? p.answers[game.questionIndex] === q.correct
     : Boolean(p.awarded[game.questionIndex]));
@@ -91,8 +97,9 @@ function nextQuestion(game) {
   game.questionIndex += 1;
   game.status = 'question';
   game.questionStartedAt = Date.now();
-  game.endsAt = game.questionStartedAt + game.duration * 1000;
-  game.timer = setTimeout(() => reveal(game), game.duration * 1000);
+  const current = game.questions[game.questionIndex];
+  game.endsAt = current.type === 'trivia' ? game.questionStartedAt + game.duration * 1000 : null;
+  if (current.type === 'trivia') game.timer = setTimeout(() => reveal(game), game.duration * 1000);
   broadcast(game);
 }
 function readBody(req) {
@@ -166,7 +173,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (url.pathname === '/api/next' && req.method === 'POST') {
         if (!game || !['question', 'reveal'].includes(game.status)) { json(res, 403, { error: 'There is no active round to advance.' }); return; }
-        if (game.status === 'question') reveal(game);
+        if (game.status === 'question' && game.questions[game.questionIndex].type === 'pictionary') nextQuestion(game);
+        else if (game.status === 'question') reveal(game);
         else nextQuestion(game);
         json(res, 200, { ok: true }); return;
       }
@@ -177,18 +185,35 @@ const server = http.createServer(async (req, res) => {
         const q = live.questions[live.questionIndex];
         if (live.mode === 'team' && !player.leader) { json(res, 403, { error: 'Only the team leader can submit the team answer.' }); return; }
         if (player.answers[live.questionIndex] !== undefined) { json(res, 409, { error: 'Your answer is already in.' }); return; }
-        const elapsed = Math.max(0, Date.now() - live.questionStartedAt);
-        player.responseMs[live.questionIndex] = elapsed;
         if (q.type === 'pictionary') {
-          const text = String(body.text || '').trim().slice(0, 100);
-          if (!text) { json(res, 400, { error: 'Type your answer before submitting.' }); return; }
-          player.responses[live.questionIndex] = { text };
-          player.answers[live.questionIndex] = 'pictionary';
+          json(res, 400, { error: 'Pictionary guesses are saved as you type.' }); return;
         } else {
           const answer = Number(body.answer);
           if (!Number.isInteger(answer) || answer < 0 || answer > 3) { json(res, 400, { error: 'Choose an answer.' }); return; }
+          const elapsed = Math.max(0, Date.now() - live.questionStartedAt);
+          player.responseMs[live.questionIndex] = elapsed;
           player.answers[live.questionIndex] = answer;
           if (answer === q.correct) player.score += 1;
+        }
+        broadcast(live);
+        json(res, 200, { ok: true }); return;
+      }
+      if (url.pathname === '/api/pictionary-draft' && req.method === 'POST') {
+        const live = games.get(String(body.code || '').trim());
+        const player = live?.players.get(body.playerId);
+        const q = live?.questions[live.questionIndex];
+        if (!live || live.status !== 'question' || q?.type !== 'pictionary' || !player) { json(res, 409, { error: 'Pictionary submissions are closed.' }); return; }
+        if (live.pictionaryWinner) { json(res, 409, { error: 'The host has already selected the correct answer.' }); return; }
+        if (live.mode === 'team' && !player.leader) { json(res, 403, { error: 'Only the team captain can enter the team guess.' }); return; }
+        const text = String(body.text || '').slice(0, 100);
+        if (text.trim()) {
+          player.responses[live.questionIndex] = { text };
+          player.answers[live.questionIndex] = 'pictionary';
+          player.responseMs[live.questionIndex] = Math.max(0, Date.now() - live.questionStartedAt);
+        } else {
+          delete player.responses[live.questionIndex];
+          delete player.answers[live.questionIndex];
+          delete player.responseMs[live.questionIndex];
         }
         broadcast(live);
         json(res, 200, { ok: true }); return;
