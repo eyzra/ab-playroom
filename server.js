@@ -12,6 +12,7 @@ const streams = new Map();
 function id(bytes = 8) { return crypto.randomBytes(bytes).toString('hex'); }
 function code() { return String(Math.floor(100000 + Math.random() * 900000)); }
 const triviaBank = require('./data/trivia.json');
+const pictionaryCards = Array.from({ length: 20 }, (_, index) => `card-${String(index + 1).padStart(2, '0')}.svg`);
 function shuffle(items) {
   const result = [...items];
   for (let i = result.length - 1; i > 0; i--) {
@@ -20,19 +21,25 @@ function shuffle(items) {
   }
   return result;
 }
-function makeQuestions() {
-  return triviaBank.map(([number, category, text, answer, ...distractors]) => {
+function makeQuestions(triviaCount, pictionaryCount) {
+  const trivia = triviaBank.slice(0, triviaCount).map(([number, category, text, answer, ...distractors]) => {
     const options = shuffle([answer, ...distractors]);
-    return { number, category, text, options, correct: options.indexOf(answer) };
+    return { type: 'trivia', number, category, text, options, correct: options.indexOf(answer) };
   });
+  const cards = shuffle(pictionaryCards).slice(0, pictionaryCount).map((file, index) => ({
+    type: 'pictionary', number: index + 1, category: 'Pictionary', text: 'Solve the picture clue with your team.',
+    image: `/pictionary/${encodeURIComponent(file)}`,
+  }));
+  return [...trivia, ...cards];
 }
 function cleanGame(game, reveal = false) {
   if (!game) return null;
   return {
     code: game.code, status: game.status, mode: game.mode, hostName: game.hostName, joinUrl: game.joinUrl,
     questionIndex: game.questionIndex, duration: game.duration, endsAt: game.endsAt,
-    questions: game.questions.map((q, i) => ({ number: q.number, category: q.category, text: q.text, options: q.options, ...(reveal && i === game.questionIndex ? { correct: q.correct } : {}) })),
-    players: [...game.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, leader: Boolean(p.leader), score: p.score, answered: p.answers[game.questionIndex] !== undefined, answer: reveal ? p.answers[game.questionIndex] : undefined })),
+    triviaCount: game.triviaCount, pictionaryCount: game.pictionaryCount,
+    questions: game.questions.map((q, i) => ({ type: q.type, number: q.number, category: q.category, text: q.text, image: q.image, options: q.options, ...(reveal && i === game.questionIndex && q.correct !== undefined ? { correct: q.correct } : {}) })),
+    players: [...game.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, leader: Boolean(p.leader), score: p.score, answered: p.answers[game.questionIndex] !== undefined, scored: p.answers[game.questionIndex] === 'correct', answer: reveal ? p.answers[game.questionIndex] : undefined })),
   };
 }
 function broadcast(game) {
@@ -46,9 +53,12 @@ function reveal(game) {
   if (game.status !== 'question') return;
   game.status = 'reveal';
   broadcast(game);
+  clearTimeout(game.advanceTimer);
+  game.advanceTimer = setTimeout(() => nextQuestion(game), 2200);
 }
 function nextQuestion(game) {
   clearTimeout(game.timer);
+  clearTimeout(game.advanceTimer);
   if (game.questionIndex + 1 >= game.questions.length) {
     game.status = 'finished'; game.endsAt = null; broadcast(game); return;
   }
@@ -89,8 +99,11 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/create' && req.method === 'POST') {
         const duration = Number(body.duration ?? 15);
         if (!Number.isInteger(duration) || duration < 5 || duration > 180) { json(res, 400, { error: 'Choose a timer between 5 and 180 seconds.' }); return; }
+        const triviaCount = Number(body.triviaCount ?? 20);
+        const pictionaryCount = Number(body.pictionaryCount ?? 5);
+        if (!Number.isInteger(triviaCount) || triviaCount < 0 || triviaCount > triviaBank.length || !Number.isInteger(pictionaryCount) || pictionaryCount < 0 || pictionaryCount > pictionaryCards.length || triviaCount + pictionaryCount < 1) { json(res, 400, { error: `Choose 0-${triviaBank.length} trivia questions and 0-${pictionaryCards.length} Pictionary cards, with at least one round total.` }); return; }
         let room = code(); while (games.has(room)) room = code();
-        const game = { code: room, status: 'lobby', mode: body.mode === 'team' ? 'team' : 'individual', hostName: String(body.hostName || 'AB Consulting host').slice(0, 32), hostToken: id(16), joinUrl: process.env.PUBLIC_URL || requestBaseUrl(req), duration, questionIndex: -1, questions: makeQuestions(), players: new Map(), endsAt: null, timer: null };
+        const game = { code: room, status: 'lobby', mode: body.mode === 'team' ? 'team' : 'individual', hostName: String(body.hostName || 'AB Consulting host').slice(0, 32), hostToken: id(16), joinUrl: process.env.PUBLIC_URL || requestBaseUrl(req), duration, triviaCount, pictionaryCount, questionIndex: -1, questions: makeQuestions(triviaCount, pictionaryCount), players: new Map(), endsAt: null, timer: null, advanceTimer: null };
         games.set(room, game); broadcast(game);
         json(res, 201, { game: cleanGame(game), token: game.hostToken }); return;
       }
@@ -132,6 +145,7 @@ const server = http.createServer(async (req, res) => {
         const live = games.get(String(body.code || '').trim());
         const player = live?.players.get(body.playerId);
         if (!live || live.status !== 'question' || !player) { json(res, 409, { error: 'This question is closed.' }); return; }
+        if (live.questions[live.questionIndex].type === 'pictionary') { json(res, 400, { error: 'Pictionary answers are called aloud; the host awards the point.' }); return; }
         if (live.mode === 'team' && !player.leader) { json(res, 403, { error: 'Only the team leader can submit the team answer.' }); return; }
         if (player.answers[live.questionIndex] !== undefined) { json(res, 409, { error: 'Your answer is already in.' }); return; }
         const answer = Number(body.answer);
@@ -141,9 +155,14 @@ const server = http.createServer(async (req, res) => {
           player.score += 1;
         }
         broadcast(live);
-        const eligible = live.mode === 'team' ? [...live.players.values()].filter(p => p.leader) : [...live.players.values()];
-        if (eligible.length && eligible.every(p => p.answers[live.questionIndex] !== undefined)) reveal(live);
         json(res, 200, { ok: true }); return;
+      }
+      if (url.pathname === '/api/score' && req.method === 'POST') {
+        if (!game || game.status !== 'question' || game.questions[game.questionIndex].type !== 'pictionary') { json(res, 409, { error: 'Pictionary scoring is not open.' }); return; }
+        const player = game.players.get(body.playerId);
+        if (!player) { json(res, 404, { error: 'Team or player not found.' }); return; }
+        if (player.answers[game.questionIndex] === 'correct') { json(res, 409, { error: 'This team already earned its point for this card.' }); return; }
+        player.answers[game.questionIndex] = 'correct'; player.score += 1; broadcast(game); json(res, 200, { ok: true }); return;
       }
       if (url.pathname === '/api/state' && req.method === 'GET') {
         const live = games.get(String(url.searchParams.get('code') || '').trim());
@@ -172,7 +191,7 @@ const server = http.createServer(async (req, res) => {
   if (!file.startsWith(ROOT + path.sep) && file !== path.join(ROOT, 'index.html')) { res.writeHead(403); res.end(); return; }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); res.end('Not found'); return; }
-    const type = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html';
+    const type = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.webp') ? 'image/webp' : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html';
     res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` }); res.end(data);
   });
 });

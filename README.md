@@ -4,15 +4,16 @@ A live team bonding quiz for AB Consulting. Host a room, share its six digit cod
 
 ## Game format
 
-- 100 multiple choice trivia questions across five rounds.
-- Hosts choose a timer from 10 to 90 seconds per question (15 seconds by default); each correct answer earns one point.
+- 100 multiple choice trivia questions and 20 visual Pictionary clues.
+- Hosts choose the number of trivia questions and Pictionary rounds before the game starts.
+- Hosts choose a timer from 10 to 90 seconds per round (15 seconds by default). When time expires, the answer is revealed briefly and the next round starts automatically.
 - Team mode supports up to 10 custom teams. One captain and one phone represent each team. Teams discuss together; the captain submits one answer per question.
 - Individual mode lets each player submit their own answer.
 - Players can join from any internet connection; they do not need to share the host's Wi-Fi.
 
 ## Host controls and rules
 
-Choose individual or team mode and set the timer before creating a room. The host starts the game, reveals each answer, and advances to the next question. Starting the game closes the room to new players.
+Choose individual or team mode, round counts, and the timer before creating a room. Trivia is auto-scored. Pictionary teams call out answers and the host awards one point to the first correct answer from the live scoreboard. Starting the game closes the room to new players.
 
 ## Deploy online
 
