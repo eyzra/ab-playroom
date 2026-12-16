@@ -5,10 +5,14 @@ A live team bonding quiz for AB Consulting. Hosts create a room, share its six d
 ## Game format
 
 - 8,455 quiz questions across Bible Quiz, Office Games, Riddles & Puzzles, World History, World Facts, and Countries & Geography.
-- Hosts choose a question bank, difficulty (Easy, Medium, Hard, or Any), quiz question count, Pictionary count, and a 10 to 90 second quiz timer.
+- Hosts choose a question bank, difficulty (Mixed, Easy, Medium, or Hard), quiz question count, optional Pictionary count, and a 10 to 90 second quiz timer.
+- Game cards show the number of available questions. Pictionary is optional and off by default; hosts can add picture cards when they want them.
+- Mixed difficulty draws from Easy, Medium, and Hard questions. **Mix All Games** shuffles questions from all quiz categories into one game.
+- Hosts can upload a CSV or JSON game with up to 300 multiple-choice questions. The setup page includes a downloadable CSV template. Each question needs four distinct choices and a correct answer.
 - Questions and Pictionary cards are shuffled for each new room; selected questions are not repeated within that room.
 - 786 questions use four options printed in the question bank. The rest have answer choices assembled from answers in the same topic and difficulty round. Hosts can inspect the answer in the three second reveal after each quiz question.
 - When a timer expires, the answer appears for three seconds before the next round. The host can reveal early or move on.
+- The reveal ranks every answer submitted by response time and marks each response correct or incorrect. The fastest correct response earns a 0.5-point bonus, displayed in the live score.
 - Pictionary has no countdown. Guesses stream to the host as players type, with server recorded response times. The host selects the closest answer for one point and advances when ready.
 - Team mode supports up to 10 custom teams. One captain and one phone represent each team; teams discuss together and the captain submits the answer.
 - Individual mode lets each player submit their own answer. No participant account is needed.
