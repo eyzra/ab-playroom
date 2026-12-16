@@ -47,6 +47,7 @@ function cleanGame(game, reveal = false, hostView = false) {
   return {
     code: game.code, status: game.status, mode: game.mode, hostName: game.hostName, joinUrl: game.joinUrl,
     questionIndex: game.questionIndex, duration: game.duration, endsAt: game.endsAt,
+    remainingMs: game.status === 'question' && current?.type === 'trivia' && game.endsAt ? Math.max(0, game.endsAt - Date.now()) : null,
     triviaCount: game.triviaCount, pictionaryCount: game.pictionaryCount, category: game.category, customGameName: game.customGameName, difficulty: game.difficulty,
     fastestResponse: reveal ? game.fastestResponse : null,
     correctAnswer: reveal ? game.correctAnswer : null,
