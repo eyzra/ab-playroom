@@ -3,4 +3,7 @@ node_modules/
 .env.*
 !.env.example
 npm-debug.log*
+/content-source/
+/branding/Logo files.zip
+__pycache__/
 
