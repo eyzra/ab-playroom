@@ -25,8 +25,9 @@ function shuffle(items) {
   }
   return result;
 }
-function makeQuestions(triviaCount, pictionaryCount, category = 'all', difficulty = 'Any') {
-  const eligible = questionBank.filter(q => (category === 'all' || q.category === category) && (difficulty === 'Any' || q.difficulty === difficulty));
+function makeQuestions(triviaCount, pictionaryCount, category = 'all', difficulty = 'Mixed', customQuestions = null) {
+  const pool = customQuestions || questionBank;
+  const eligible = pool.filter(q => (category === 'all' || category === 'custom' || q.category === category) && (difficulty === 'Mixed' || q.difficulty === difficulty));
   const chosen = shuffle(eligible).slice(0, triviaCount);
   let triviaOrdinal = 0;
   const trivia = chosen.map(q => {
@@ -46,9 +47,10 @@ function cleanGame(game, reveal = false, hostView = false) {
   return {
     code: game.code, status: game.status, mode: game.mode, hostName: game.hostName, joinUrl: game.joinUrl,
     questionIndex: game.questionIndex, duration: game.duration, endsAt: game.endsAt,
-    triviaCount: game.triviaCount, pictionaryCount: game.pictionaryCount, category: game.category, difficulty: game.difficulty,
+    triviaCount: game.triviaCount, pictionaryCount: game.pictionaryCount, category: game.category, customGameName: game.customGameName, difficulty: game.difficulty,
     fastestResponse: reveal ? game.fastestResponse : null,
     correctAnswer: reveal ? game.correctAnswer : null,
+    roundResults: reveal ? game.roundResults : null,
     pictionaryWinner: game.pictionaryWinner ? (() => {
       const player = game.players.get(game.pictionaryWinner);
       const response = player?.responses[game.questionIndex];
@@ -83,10 +85,27 @@ function reveal(game) {
     : Boolean(p.awarded[game.questionIndex]));
   candidates.sort((a, b) => (a.responseMs[game.questionIndex] ?? Infinity) - (b.responseMs[game.questionIndex] ?? Infinity));
   const fastest = candidates[0];
+  if (fastest && !fastest.bonuses?.[game.questionIndex]) {
+    fastest.score += 0.5;
+    fastest.bonuses ||= {};
+    fastest.bonuses[game.questionIndex] = 0.5;
+  }
   game.fastestResponse = fastest ? {
     label: game.mode === 'team' ? fastest.team : fastest.name,
     milliseconds: fastest.responseMs[game.questionIndex],
+    bonus: 0.5,
   } : null;
+  game.roundResults = [...game.players.values()]
+    .filter(p => p.answers[game.questionIndex] !== undefined)
+    .sort((a, b) => (a.responseMs[game.questionIndex] ?? Infinity) - (b.responseMs[game.questionIndex] ?? Infinity))
+    .map(p => ({
+      playerId: p.id,
+      label: game.mode === 'team' ? p.team : p.name,
+      answer: q.options[p.answers[game.questionIndex]],
+      correct: p.answers[game.questionIndex] === q.correct,
+      milliseconds: p.responseMs[game.questionIndex],
+      bonus: p.id === fastest?.id ? 0.5 : 0,
+    }));
   game.correctAnswer = q.type === 'trivia' ? q.options[q.correct] : (fastest ? game.players.get(game.pictionaryWinner)?.responses[game.questionIndex]?.text : 'No correct answer was submitted.');
   game.status = 'reveal';
   broadcast(game);
@@ -98,6 +117,7 @@ function nextQuestion(game) {
   clearTimeout(game.advanceTimer);
   game.fastestResponse = null;
   game.correctAnswer = null;
+  game.roundResults = null;
   game.pictionaryWinner = null;
   if (game.questionIndex + 1 >= game.questions.length) {
     game.status = 'finished'; game.endsAt = null; broadcast(game); return;
@@ -131,6 +151,21 @@ function hostGame(body) {
   if (!game || !body.token || body.token !== game.hostToken) return null;
   return game;
 }
+function normalizeCustomQuestions(input, gameName) {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 300) return { error: 'Upload between 1 and 300 questions.' };
+  const questions = [];
+  for (const [index, item] of input.entries()) {
+    const text = String(item?.text || item?.question || '').trim().slice(0, 500);
+    const options = Array.isArray(item?.options) ? item.options.map(value => String(value).trim().slice(0, 200)) : [];
+    const correct = Number(item?.correct);
+    const difficulty = ['Easy', 'Medium', 'Hard'].includes(item?.difficulty) ? item.difficulty : 'Medium';
+    if (!text || options.length !== 4 || options.some(option => !option) || new Set(options.map(option => option.toLocaleLowerCase())).size !== 4 || !Number.isInteger(correct) || correct < 0 || correct > 3) {
+      return { error: `Question ${index + 1} needs a question, four different choices, and a correct choice (A-D).` };
+    }
+    questions.push({ id: index + 1, category: String(item.category || gameName).slice(0, 50), topic: String(item.topic || gameName).slice(0, 60), difficulty, text, options, correct });
+  }
+  return { questions };
+}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -140,9 +175,9 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = req.method === 'POST' ? await readBody(req) : {};
       if (url.pathname === '/api/catalog' && req.method === 'GET') {
-        const counts = Object.fromEntries(categories.map(name => [name, { Any: 0, Easy: 0, Medium: 0, Hard: 0 }]));
+        const counts = Object.fromEntries(categories.map(name => [name, { Mixed: 0, Easy: 0, Medium: 0, Hard: 0 }]));
         for (const q of questionBank) {
-          counts[q.category].Any++;
+          counts[q.category].Mixed++;
           if (counts[q.category][q.difficulty] !== undefined) counts[q.category][q.difficulty]++;
         }
         json(res, 200, { categories, difficulties, total: questionBank.length, counts }); return;
@@ -152,13 +187,17 @@ const server = http.createServer(async (req, res) => {
         if (!Number.isInteger(duration) || duration < 5 || duration > 180) { json(res, 400, { error: 'Choose a timer between 5 and 180 seconds.' }); return; }
         const triviaCount = Number(body.triviaCount ?? 20);
         const pictionaryCount = Number(body.pictionaryCount ?? 5);
-        const category = String(body.category || 'all');
-        const difficulty = String(body.difficulty || 'Any');
-        const eligibleCount = questionBank.filter(q => (category === 'all' || q.category === category) && (difficulty === 'Any' || q.difficulty === difficulty)).length;
-        if ((category !== 'all' && !categories.includes(category)) || !['Any', ...difficulties].includes(difficulty)) { json(res, 400, { error: 'Choose a valid question category and difficulty.' }); return; }
+        const difficulty = String(body.difficulty || 'Mixed');
+        const customGameName = String(body.customGameName || 'My Game').trim().slice(0, 50);
+        const custom = body.customQuestions ? normalizeCustomQuestions(body.customQuestions, customGameName) : null;
+        if (custom?.error) { json(res, 400, { error: custom.error }); return; }
+        const category = custom ? 'custom' : String(body.category || 'all');
+        const eligiblePool = custom?.questions || questionBank;
+        const eligibleCount = eligiblePool.filter(q => (category === 'all' || category === 'custom' || q.category === category) && (difficulty === 'Mixed' || q.difficulty === difficulty)).length;
+        if ((category !== 'all' && category !== 'custom' && !categories.includes(category)) || !['Mixed', ...difficulties].includes(difficulty)) { json(res, 400, { error: 'Choose a valid question category and difficulty.' }); return; }
         if (!Number.isInteger(triviaCount) || triviaCount < 0 || triviaCount > eligibleCount || !Number.isInteger(pictionaryCount) || pictionaryCount < 0 || pictionaryCount > pictionaryCards.length || triviaCount + pictionaryCount < 1) { json(res, 400, { error: `Choose 0-${eligibleCount} quiz questions and 0-${pictionaryCards.length} Pictionary cards, with at least one round total.` }); return; }
         let room = code(); while (games.has(room)) room = code();
-        const game = { code: room, status: 'lobby', mode: body.mode === 'team' ? 'team' : 'individual', hostName: String(body.hostName || 'AB Consulting host').slice(0, 32), hostToken: id(16), joinUrl: process.env.PUBLIC_URL || requestBaseUrl(req), duration, triviaCount, pictionaryCount, category, difficulty, questionIndex: -1, questions: makeQuestions(triviaCount, pictionaryCount, category, difficulty), players: new Map(), endsAt: null, questionStartedAt: null, fastestResponse: null, correctAnswer: null, pictionaryWinner: null, timer: null, advanceTimer: null };
+        const game = { code: room, status: 'lobby', mode: body.mode === 'team' ? 'team' : 'individual', hostName: String(body.hostName || 'AB Consulting host').slice(0, 32), hostToken: id(16), joinUrl: process.env.PUBLIC_URL || requestBaseUrl(req), duration, triviaCount, pictionaryCount, category, customGameName: custom ? customGameName : '', difficulty, questionIndex: -1, questions: makeQuestions(triviaCount, pictionaryCount, category, difficulty, custom?.questions || null), players: new Map(), endsAt: null, questionStartedAt: null, fastestResponse: null, correctAnswer: null, roundResults: null, pictionaryWinner: null, timer: null, advanceTimer: null };
         games.set(room, game); broadcast(game);
         json(res, 201, { game: cleanGame(game), token: game.hostToken }); return;
       }
@@ -181,7 +220,7 @@ const server = http.createServer(async (req, res) => {
           } else if (!existing) { json(res, 404, { error: 'That team does not exist yet. Create it or choose an existing team.' }); return; }
           else team = existing;
         }
-        const player = { id: id(12), name, team, leader, score: 0, answers: {}, responses: {}, responseMs: {}, awarded: {} };
+        const player = { id: id(12), name, team, leader, score: 0, answers: {}, responses: {}, responseMs: {}, awarded: {}, bonuses: {} };
         game.players.set(player.id, player); broadcast(game);
         json(res, 201, { playerId: player.id, game: cleanGame(game) }); return;
       }
