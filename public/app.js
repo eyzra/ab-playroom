@@ -24,7 +24,7 @@ function connect(code, asHost = localRole === 'host') {
   if (source) source.close();
   const token = asHost && hostToken ? `&token=${encodeURIComponent(hostToken)}` : '';
   source = new EventSource(`/events?code=${encodeURIComponent(code)}${token}`);
-  source.onmessage = event => { state = JSON.parse(event.data); render(); };
+  source.onmessage = event => { state = JSON.parse(event.data); state.clientEndsAt = Number.isFinite(state.remainingMs) ? Date.now() + state.remainingMs : null; render(); };
   source.onerror = () => {};
 }
 function frame(html) {
@@ -225,7 +225,7 @@ function questionView() {
   const count=state.players.filter(p=>p.answered).length;
   const isHost=localRole==='host'; const own=state.players.find(p=>p.id===playerId); const answered=own?.answered;
   const isPic=q.type==='pictionary';
-  const seconds=isHost&&!isPic&&state.endsAt?Math.max(0,Math.ceil((state.endsAt-Date.now())/1000)):null;
+  const seconds=isHost&&!isPic&&state.endsAt?Math.max(0,Math.ceil((state.clientEndsAt-Date.now())/1000)):null;
   const revealed=state.status==='reveal';
   const options=isPic?'':q.options.map((option,i)=>`<button class="answer-card ${COLORS[i]} ${revealed?(i===q.correct?'correct':(i===own?.answer?'wrong':'')):''}" data-answer="${i}" ${isHost||answered||revealed?'disabled':''}><span class="letter">${['A','B','C','D'][i]}</span><span>${escapeHtml(option)}</span></button>`).join('');
   const label=isPic?`PICTIONARY ${q.ordinal} OF ${q.total}`:`QUESTION ${q.ordinal} OF ${q.total}`;
@@ -238,7 +238,7 @@ function questionView() {
   const answerCount=isPic?`${count} of ${state.mode==='team'?state.players.filter(p=>p.leader).length:state.players.length} ${state.mode==='team'?'teams':'players'} typing`:`${count} of ${state.players.length} answered`;
   frame(`<div class="topline"><span class="pill"><i class="live-dot"></i>${revealed?'ANSWER REVEAL':label}</span><span class="pill">ROOM ${state.code}</span></div><div class="host-layout"><section class="panel question-panel"><div class="topline"><span class="muted">${prompt}</span><span class="timer" id="timer">${isPic?'NO TIMER':(isHost?`${seconds}s`:'LIVE')}</span></div><div class="question-meta">${escapeHtml(isPic?'PICTIONARY':`${q.category} � ${q.topic || ''} � ${q.difficulty || ''}`)}</div><h2>${escapeHtml(q.text)}</h2>${image}${isPic?(accepted||input):revealed?answerReveal:`<div class="question-options">${options}</div>`}${!isPic&&!revealed?`<div class="meter"><span id="meterFill" style="width:${Math.max(0,Math.min(100,(seconds||0)/(state.duration||15)*100))}%"></span></div>`:''}<div class="answer-count">${isPic?(state.pictionaryWinner?'Host can move to the next card when ready.':answerCount):revealed?'Next round starts in 3 seconds':answerCount}</div>${!isHost&&answered&&!isPic?'<div class="notice">Answer received. Watch the main screen for the result.</div>':''}</section><aside class="panel"><div class="eyebrow">${state.mode==='team'?'Team standings':'Current leaderboard'}</div><h2>${revealed?'Round results':'Top of the room'}</h2>${isPic&&isHost&&!state.pictionaryWinner?'<p class="muted">Choose the closest correct answer. Its team or player receives 1 point.</p>':''}<div class="leader-list">${scoreRows()}</div>${isHost?`<button class="btn btn-primary full" id="nextBtn" style="margin-top:18px">${isPic?(state.questionIndex+1>=state.questions.length?'Finish game':'Next Pictionary card'):revealed?(state.questionIndex+1>=state.questions.length?'Skip to final scores':'Skip to next round'):'Next / reveal answer'}</button>`:''}</aside></div>`);
   if(isHost){
-    if(!revealed&&!isPic){clearInterval(tickTimer);tickTimer=setInterval(()=>{const t=document.querySelector('#timer'),m=document.querySelector('#meterFill');if(!t||state.status!=='question')return;const left=Math.max(0,Math.ceil((state.endsAt-Date.now())/1000));t.textContent=`${left}s`;if(m)m.style.width=`${left/(state.duration||15)*100}%`;},250);}
+    if(!revealed&&!isPic){clearInterval(tickTimer);tickTimer=setInterval(()=>{const t=document.querySelector('#timer'),m=document.querySelector('#meterFill');if(!t||state.status!=='question')return;const left=Math.max(0,Math.ceil((state.clientEndsAt-Date.now())/1000));t.textContent=`${left}s`;if(m)m.style.width=`${left/(state.duration||15)*100}%`;},250);}
     document.querySelector('#nextBtn').onclick=async()=>{try{await api('next',{code:localCode,token:hostToken});}catch(e){showToast(e.message);}};
     document.querySelectorAll('.award-btn').forEach(btn=>btn.onclick=async()=>{btn.disabled=true;try{await api('score',{code:localCode,token:hostToken,playerId:btn.dataset.player});}catch(e){showToast(e.message);}});
   } else if(isPic&&!revealed&&!state.pictionaryWinner&&(state.mode!=='team'||own?.leader)){
